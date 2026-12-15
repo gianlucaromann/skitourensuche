@@ -109,6 +109,12 @@ def main():
            "url": "https://www.slf.ch/de/lawinenbulletin-und-schneesituation/",
            "fetched": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="minutes"),
            "regions": regions, "polygons": feats}
+    try:
+        old = json.load(open("data/lawinen.json", encoding="utf-8"))
+        if old.get("regions") == out["regions"] and old.get("polygons"):
+            print("Bulletin unverändert – Datei bleibt"); return
+    except Exception:
+        pass
     with open("data/lawinen.json", "w", encoding="utf-8") as fh:
         json.dump(out, fh, ensure_ascii=False, separators=(",", ":"))
     print("geschrieben: data/lawinen.json")

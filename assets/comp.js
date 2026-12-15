@@ -149,9 +149,37 @@ function slopeControl(map){
 var LAW=null,LAWP=null;
 var DANGER={1:{n:"gering",c:"#CCFF66"},2:{n:"mässig",c:"#FFFF00"},3:{n:"erheblich",c:"#FF9900"},4:{n:"gross",c:"#FF0000"},5:{n:"sehr gross",c:"#A80000"}};
 var PROBLEM={new_snow:"Neuschnee",wind_slab:"Triebschnee",persistent_weak_layers:"Altschnee",wet_snow:"Nassschnee",gliding_snow:"Gleitschnee",favourable_situation:"Günstige Situation",no_distinct_avalanche_problem:"Kein ausgeprägtes Lawinenproblem"};
+var LEVELS={low:1,moderate:2,considerable:3,high:4,very_high:5};
+/* Bulletin direkt vom SLF in dieselbe Form bringen wie tools/lawinen.py */
+function lawFromCaaml(d){
+  var bl=d&&d.bulletins?d.bulletins:(d&&d.type==="FeatureCollection"?(d.features||[]).map(function(f){var p=f.properties||{};return p.bulletin||p;}):(Array.isArray(d)?d:[]));
+  var out={};
+  bl.forEach(function(b){
+    var ratings=(b.dangerRatings||[]).map(function(r){var e=r.elevation||{};return {level:LEVELS[r.mainValue]||0,value:r.mainValue,lower:e.lowerBound||null,upper:e.upperBound||null,time:r.validTimePeriod};});
+    var problems=(b.avalancheProblems||[]).map(function(p){var e=p.elevation||{};return {type:p.problemType,aspects:p.aspects||[],lower:e.lowerBound||null,upper:e.upperBound||null};});
+    var act=b.avalancheActivity||{},sp=b.snowpackStructure;
+    var info={id:b.bulletinID,max:Math.max.apply(null,[0].concat(ratings.map(function(r){return r.level;}))),ratings:ratings,problems:problems,
+      highlights:(act.highlights||"").trim(),comment:(act.comment||"").trim(),snowpack:(typeof sp==="string"?sp:(sp&&sp.comment)||"").trim(),
+      valid:b.validTime,published:b.publicationTime,next:b.nextUpdate};
+    (b.regions||[]).forEach(function(rg){var id=rg.regionID||rg.id;if(!id)return;var prev=out[id];if(!prev||info.max>prev.max){out[id]=Object.assign({},info,{name:rg.name});}});
+  });
+  return out;
+}
 function loadLawinen(){
-  if(!LAWP)LAWP=fetch("data/lawinen.json?t="+Math.floor(Date.now()/600000)).then(function(r){return r.ok?r.json():null;})
-    .then(function(d){LAW=d&&d.regions&&Object.keys(d.regions).length?d:null;return LAW;}).catch(function(){return null;});
+  if(LAWP)return LAWP;
+  var file=fetch("data/lawinen.json?t="+Math.floor(Date.now()/600000)).then(function(r){return r.ok?r.json():null;}).catch(function(){return null;});
+  var live=new Promise(function(res){
+    var done=false,t=setTimeout(function(){if(!done){done=true;res(null);}},7000);
+    fetch("https://aws.slf.ch/api/bulletin/caaml/de/json",{mode:"cors",credentials:"omit"}).then(function(r){return r.ok?r.json():null;})
+      .then(function(d){if(!done){done=true;clearTimeout(t);res(d);}}).catch(function(){if(!done){done=true;clearTimeout(t);res(null);}});
+  });
+  LAWP=Promise.all([file,live]).then(function(x){
+    var d=x[0],regs=null;
+    try{regs=x[1]?lawFromCaaml(x[1]):null;}catch(e){regs=null;}
+    if(d&&regs&&Object.keys(regs).length){d.regions=regs;d.live=true;}
+    else if(!d&&regs&&Object.keys(regs).length){d={regions:regs,polygons:[],url:"https://www.slf.ch/de/lawinenbulletin-und-schneesituation/",live:true};}
+    LAW=d&&d.regions&&Object.keys(d.regions).length?d:null;return LAW;
+  });
   return LAWP;
 }
 function pip(x,y,ring){var c=false;for(var i=0,j=ring.length-1;i<ring.length;j=i++){var xi=ring[i][0],yi=ring[i][1],xj=ring[j][0],yj=ring[j][1];
